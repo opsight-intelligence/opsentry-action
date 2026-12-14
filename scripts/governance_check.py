@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 from config_loader import get_config, get_value, get_pattern_pairs
+from redaction import redacted_snippet
 
 _CFG = get_config()
 
@@ -411,7 +412,7 @@ def check_client_data_patterns(root_dir: str) -> list[Finding]:
                             severity=Severity.MEDIUM,
                             file_path=rel_path,
                             line_number=line_num,
-                            code_snippet=line.strip()[:120],
+                            code_snippet=redacted_snippet(name),
                             description=f"{name} detected. Real client data should never appear in code.",
                             remediation="Replace with anonymised test data or remove. Flag for human review if unsure.",
                         ))

@@ -10,6 +10,8 @@ import sys
 import urllib.request
 import urllib.error
 
+from redaction import redact_finding
+
 
 DEFAULT_COMMENT_MARKER = "<!-- security-audit-bot -->"
 
@@ -116,6 +118,8 @@ def format_health_comment(report: dict, marker: str) -> str:
 
 def _format_finding(lines: list, finding: dict) -> None:
     """Append a single formatted finding to comment lines."""
+    # Reports written by older versions may still hold the raw secret.
+    finding = redact_finding(finding)
     fix_tag = " [auto-fixable]" if finding.get("auto_fixable") else ""
     lines.append(f"**{finding['rule_name']}**{fix_tag}")
     lines.append(f"- File: `{finding['file_path']}` (line {finding['line_number']})")

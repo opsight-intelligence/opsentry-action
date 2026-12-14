@@ -17,6 +17,7 @@ from config_loader import (
     get_config, get_value, get_pattern_pairs, get_dangerous_patterns,
     is_rule_enabled, get_rule_severity, get_custom_rules, is_false_positive,
 )
+from redaction import redacted_snippet
 
 _CFG = get_config()
 
@@ -91,10 +92,10 @@ _BUILTIN_SQL_INJECTION_PATTERNS = [
 SQL_INJECTION_PATTERNS = get_pattern_pairs(_CFG, "security", "sql_injection_patterns", default=_BUILTIN_SQL_INJECTION_PATTERNS)
 
 _BUILTIN_DANGEROUS_PYTHON = [
-    (r'''\beval\s*\(''', "eval()", "eval() executes arbitrary code. Use ast.literal_eval() for literals or json.loads() for JSON.", True, "replace_eval"),
+    (r'''\beval\s*\(''', "eval()", "eval() executes arbitrary code. Use ast.literal_eval() for literals or json.loads() for JSON.", False, None),
     (r'''\bexec\s*\(''', "exec()", "exec() executes arbitrary statements. There is almost never a valid use case.", False, None),
     (r'''pickle\.loads?\s*\(''', "pickle.load/loads", "Pickle can execute arbitrary code during deserialization. Use json for untrusted data.", False, None),
-    (r'''os\.system\s*\(''', "os.system()", "os.system() is vulnerable to shell injection. Use subprocess.run() with a list.", True, "replace_os_system"),
+    (r'''os\.system\s*\(''', "os.system()", "os.system() is vulnerable to shell injection. Use subprocess.run() with a list.", False, None),
     (r'''subprocess\.(?:run|call|Popen)\s*\([^)]*shell\s*=\s*True''', "subprocess shell=True", "shell=True with variable input allows shell injection. Use a list of arguments instead.", False, None),
     (r'''__import__\s*\((?!.*["\'][a-z_]+["\'])''', "__import__() with variable", "Dynamic imports can load arbitrary modules. Use importlib with validated input.", False, None),
 ]
@@ -314,7 +315,7 @@ def scan_file(filepath: str) -> list[Finding]:
                         severity=sev,
                         file_path=filepath,
                         line_number=line_num,
-                        code_snippet=stripped[:120],
+                        code_snippet=redacted_snippet(name),
                         description=f"{name} detected. Credentials must never be hardcoded.",
                         remediation="Use environment variables or a secrets manager instead.",
                     ))
