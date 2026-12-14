@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- SEC-006 connection-string findings no longer show the credential: the snippet is masked like SEC-001,
+  and PR comments re-mask SEC-006 findings from older reports.
+- Auto-fix commits only the files it changed; files someone else already staged stay out of its commit.
+- Hardcoded-secret findings (SEC-001) no longer copy the first 120 characters of the line, secret included, into
+  the JSON report and the PR comment. The snippet is a fixed "value redacted" marker; rule, file and line are kept.
+  Client-data findings (GOV-007) are masked the same way, and the PR comment masks both even for reports written
+  by older versions (`scripts/redaction.py`).
+- `auto-fix` now defaults to `'false'`. When enabled it only runs on `pull_request` events from a branch in the
+  same repository that is checked out and is not the default branch; on push events, forks, the default branch or
+  a merge-commit checkout it logs a warning and changes nothing. It stages only the files it changed (no more
+  `git add -A`), pushes to the pull request head branch explicitly, and commits as `github-actions[bot]`.
+
+### Removed
+- The unsafe auto-fix transforms: `eval(` to `ast.literal_eval(` (changed behaviour), `os.system(` to
+  `subprocess.run(..., shell=True)` (kept the shell injection), and the injected `import logging; ...` one-liner
+  after a fixed `except:`. A bare `except:` now becomes `except Exception:` and nothing else. The scanner still
+  reports `eval()` and `os.system()`, as not auto-fixable.
+
+### Added
+- Tests for the auto-fix policy and transforms and for finding redaction. `SECURITY.md`. `.claude/harness.json`.
+
+### Fixed
+- CHANGELOG compare links include 1.1.0.
+
 ## [1.1.0] - 2026-11-02
 
 ### Fixed
@@ -63,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `local`, `none`).
 - Outputs: `findings-count`, `critical-count`, `high-count`, `report-path`.
 
-[Unreleased]: https://github.com/opsight-intelligence/opsentry-action/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/opsight-intelligence/opsentry-action/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/opsight-intelligence/opsentry-action/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/opsight-intelligence/opsentry-action/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/opsight-intelligence/opsentry-action/releases/tag/v1.0.0

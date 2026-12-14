@@ -1,0 +1,5 @@
+{
+  "commands": [
+    {"name": "unittest", "run": "python3 -m unittest discover -s tests", "timeout_s": 300}
+  ]
+}
