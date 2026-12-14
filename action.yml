@@ -24,9 +24,9 @@ inputs:
     required: false
     default: 'high'
   auto-fix:
-    description: 'Auto-fix safe issues and commit to PR branch'
+    description: 'Opt-in: fix bare except clauses and .gitignore gaps and push them to the pull request branch (same-repo pull_request events only; needs contents: write and a checkout of the head branch)'
     required: false
-    default: 'true'
+    default: 'false'
   post-comment:
     description: 'Post scan results as a PR comment'
     required: false
@@ -128,7 +128,7 @@ runs:
       run: python3 "$GITHUB_ACTION_PATH/scripts/governance_check.py" || echo "governance check exit code $?"
 
     - name: Auto-fix
-      if: inputs.auto-fix == 'true' && (inputs.scan-type == 'all' || inputs.scan-type == 'security')
+      if: inputs.auto-fix == 'true' && github.event_name == 'pull_request' && (inputs.scan-type == 'all' || inputs.scan-type == 'security')
       shell: bash
       env:
         SCAN_ROOT: ${{ github.workspace }}
