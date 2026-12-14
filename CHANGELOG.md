@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
 ### Known issues
 
 - Rules other than SEC-001, SEC-006 and GOV-007 still show the start of the source line as their snippet,
