@@ -1,246 +1,183 @@
 """
-Auto-Fix Script for Security Audit.
-Reads the JSON scan report and applies safe, well-tested fixes for auto-fixable issues.
-Commits changes to the PR branch with descriptive commit messages.
+Auto-fix step for the security audit: applies safe fixes and commits them to the PR.
+It refuses to run unless auto_fix_policy allows it (a same-repository pull_request
+head branch that is checked out and is not the default branch), then stages only
+the files it changed and pushes them as github-actions[bot] to that branch.
+The decisions and line transforms live in auto_fix_policy; this module does the I/O.
 """
 
 import json
 import os
-import re
 import subprocess
 import sys
+from pathlib import Path
+from typing import Final
+
+from auto_fix_policy import (
+    BOT_EMAIL,
+    BOT_NAME,
+    CommitContext,
+    fix_bare_except_line,
+    refusal_reason,
+)
+
+REPORT_PATH: Final[str] = os.environ.get("REPORT_OUTPUT", "security-report.json")
+SCAN_ROOT: Final[str] = os.environ.get("SCAN_ROOT", ".")
+AUTO_COMMIT: Final[bool] = os.environ.get("AUTO_COMMIT", "false").lower() == "true"
+EVENT_NAME: Final[str] = os.environ.get("GITHUB_EVENT_NAME", "")
+EVENT_PATH: Final[str] = os.environ.get("GITHUB_EVENT_PATH", "")
+REPOSITORY: Final[str] = os.environ.get("GITHUB_REPOSITORY", "")
+
+GITIGNORE_FIX_TYPES: Final[frozenset[str]] = frozenset(
+    {"create_gitignore", "update_gitignore", "add_to_gitignore"}
+)
+GITIGNORE_ENTRIES: Final[tuple[str, ...]] = (
+    ".env", ".env.*", ".env.local", ".env.production", ".env.staging",
+    "credentials.json", "credentials.yaml", "*.pem", "*.key", "*.p12", "*.pfx",
+    "secrets/", "credentials/",
+)
+COMMIT_SUBJECT: Final[str] = "fix(security-agent): auto-fix security issues"
 
 
-def load_report(report_path: str) -> dict:
-    """Load the JSON scan report."""
-    with open(report_path, "r") as f:
-        return json.load(f)
-
-
-def fix_bare_except(filepath: str, line_number: int) -> bool:
-    """Replace bare except: with except Exception as e: and add logging."""
+def load_json(path: str) -> dict:
+    """Load a JSON file; an unreadable or missing file is an empty dict."""
     try:
-        with open(filepath, "r") as f:
-            lines = f.readlines()
-
-        idx = line_number - 1
-        if idx < 0 or idx >= len(lines):
-            return False
-
-        line = lines[idx]
-        if re.search(r"except\s*:\s*$", line):
-            indent = len(line) - len(line.lstrip())
-            lines[idx] = " " * indent + "except Exception as e:  # Fixed by security-audit agent\n"
-
-            next_idx = idx + 1
-            if next_idx < len(lines):
-                next_indent = len(lines[next_idx]) - len(lines[next_idx].lstrip())
-                if next_indent > indent:
-                    log_line = " " * next_indent + 'import logging; logging.getLogger(__name__).error("Unexpected error: %s", e)  # Added by security-audit agent\n'
-                    lines.insert(next_idx, log_line)
-
-            with open(filepath, "w") as f:
-                f.writelines(lines)
-            return True
-    except (OSError, IOError):
-        pass
-    return False
+        with open(path, "r") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {}
 
 
-def fix_eval_to_literal_eval(filepath: str, line_number: int) -> bool:
-    """Replace eval() with ast.literal_eval() where it appears to parse literals."""
+def _git(*args: str) -> subprocess.CompletedProcess:
+    """Run a git command, capturing output, without raising."""
+    return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+def build_context() -> CommitContext:
+    """Collect the event, repository and checkout facts the policy needs."""
+    event = load_json(EVENT_PATH) if EVENT_PATH else {}
+    pr = event.get("pull_request") or {}
+    head = pr.get("head") or {}
+    base = pr.get("base") or {}
+    branch = _git("symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
+    return CommitContext(
+        event_name=EVENT_NAME,
+        head_ref=str(head.get("ref") or ""),
+        head_repo=str((head.get("repo") or {}).get("full_name") or ""),
+        base_repo=str((base.get("repo") or {}).get("full_name") or REPOSITORY),
+        default_branch=str((event.get("repository") or {}).get("default_branch") or ""),
+        current_branch=branch,
+    )
+
+
+def fix_bare_except(path: Path, line_number: int) -> bool:
+    """Rewrite one bare `except:` line in place; return whether it changed."""
     try:
-        with open(filepath, "r") as f:
-            content = f.read()
-            lines = content.split("\n")
-
-        idx = line_number - 1
-        if idx < 0 or idx >= len(lines):
-            return False
-
-        line = lines[idx]
-        if "eval(" in line and "literal_eval" not in line:
-            lines[idx] = line.replace("eval(", "ast.literal_eval(")
-
-            if "import ast" not in content and "from ast import" not in content:
-                for i, line in enumerate(lines):
-                    if line.startswith("import ") or line.startswith("from "):
-                        lines.insert(i, "import ast  # Added by security-audit agent")
-                        break
-                else:
-                    lines.insert(0, "import ast  # Added by security-audit agent")
-
-            with open(filepath, "w") as f:
-                f.write("\n".join(lines))
-            return True
-    except (OSError, IOError):
-        pass
-    return False
-
-
-def fix_os_system(filepath: str, line_number: int) -> bool:
-    """Replace os.system(cmd) with subprocess.run(cmd, shell=True, check=True)."""
-    try:
-        with open(filepath, "r") as f:
-            content = f.read()
-            lines = content.split("\n")
-
-        idx = line_number - 1
-        if idx < 0 or idx >= len(lines):
-            return False
-
-        line = lines[idx]
-        match = re.search(r"os\.system\((.+)\)", line)
-        if match:
-            arg = match.group(1)
-            replacement = f"subprocess.run({arg}, shell=True, check=True)  # Fixed by security-audit agent"
-            lines[idx] = line[:match.start()] + replacement + line[match.end():]
-
-            if "import subprocess" not in content:
-                for i, line in enumerate(lines):
-                    if line.startswith("import ") or line.startswith("from "):
-                        lines.insert(i, "import subprocess  # Added by security-audit agent")
-                        break
-                else:
-                    lines.insert(0, "import subprocess  # Added by security-audit agent")
-
-            with open(filepath, "w") as f:
-                f.write("\n".join(lines))
-            return True
-    except (OSError, IOError):
-        pass
-    return False
-
-
-def fix_gitignore(root_dir: str = ".") -> bool:
-    """Create or update .gitignore with required entries."""
-    gitignore_path = os.path.join(root_dir, ".gitignore")
-    required_entries = [
-        ".env",
-        ".env.*",
-        ".env.local",
-        ".env.production",
-        ".env.staging",
-        "credentials.json",
-        "credentials.yaml",
-        "*.pem",
-        "*.key",
-        "*.p12",
-        "*.pfx",
-        "secrets/",
-        "credentials/",
-    ]
-
-    existing_content = ""
-    if os.path.exists(gitignore_path):
-        with open(gitignore_path, "r") as f:
-            existing_content = f.read()
-
-    missing = [entry for entry in required_entries if entry not in existing_content]
-    if not missing:
+        lines = path.read_text().splitlines(keepends=True)
+    except OSError:
         return False
-
-    with open(gitignore_path, "a") as f:
-        f.write("\n# Added by security-audit agent\n")
-        for entry in missing:
-            f.write(f"{entry}\n")
-
+    idx = line_number - 1
+    if not 0 <= idx < len(lines):
+        return False
+    fixed = fix_bare_except_line(lines[idx])
+    if fixed is None:
+        return False
+    lines[idx] = fixed
+    path.write_text("".join(lines))
     return True
 
 
-FIX_HANDLERS = {
-    "fix_bare_except": fix_bare_except,
-    "replace_eval": fix_eval_to_literal_eval,
-    "replace_os_system": fix_os_system,
-}
+def fix_gitignore(root: Path) -> bool:
+    """Append missing credential patterns to .gitignore; return whether it changed."""
+    path = root / ".gitignore"
+    existing = path.read_text() if path.exists() else ""
+    present = {line.strip() for line in existing.splitlines()}
+    missing = [entry for entry in GITIGNORE_ENTRIES if entry not in present]
+    if not missing:
+        return False
+    with path.open("a") as handle:
+        handle.write("\n# Added by security-audit agent\n")
+        handle.writelines(f"{entry}\n" for entry in missing)
+    return True
 
 
-def apply_fixes(report: dict, root_dir: str = ".") -> list[str]:
-    """Apply all auto-fixable issues and return list of descriptions."""
-    applied = []
+def _inside(root: Path, candidate: Path) -> bool:
+    """True when candidate resolves to a path inside root."""
+    try:
+        candidate.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
 
+
+def apply_fixes(report: dict, root: Path) -> tuple[list[str], list[Path]]:
+    """Apply every supported fix; return descriptions and the files changed."""
+    applied: list[str] = []
+    changed: list[Path] = []
     for finding in report.get("findings", []):
         if not finding.get("auto_fixable"):
             continue
-
         fix_type = finding.get("auto_fix_type")
-        filepath = finding.get("file_path", "")
-        line_number = finding.get("line_number", 0)
-
-        if fix_type in ("create_gitignore", "update_gitignore", "add_to_gitignore"):
-            if fix_gitignore(root_dir):
+        if fix_type in GITIGNORE_FIX_TYPES:
+            if fix_gitignore(root):
                 applied.append("Updated .gitignore with security entries")
+                changed.append(root / ".gitignore")
             continue
-
-        handler = FIX_HANDLERS.get(fix_type)
-        if handler and filepath and line_number:
-            if handler(filepath, line_number):
-                applied.append(f"Fixed {finding['rule_name']} in {filepath}:{line_number}")
-
-    return applied
-
-
-def git_commit_fixes(descriptions: list[str]):
-    """Commit the auto-fixes to the current branch."""
-    try:
-        subprocess.run(["git", "add", "-A"], check=True, capture_output=True)
-
-        has_changes = subprocess.run(
-            ["git", "diff", "--cached", "--quiet"],
-            capture_output=True,
-        )
-
-        if has_changes.returncode != 0:
-            commit_msg = "fix(security-agent): auto-fix security issues\n\n"
-            commit_msg += "\n".join(f"- {d}" for d in descriptions)
-            subprocess.run(
-                ["git", "commit", "-m", commit_msg],
-                check=True,
-                capture_output=True,
-                env={
-                    **os.environ,
-                    "GIT_AUTHOR_NAME": "OpSentry Bot",
-                    "GIT_AUTHOR_EMAIL": "opsentry@opsight.dev",
-                    "GIT_COMMITTER_NAME": "OpSentry Bot",
-                    "GIT_COMMITTER_EMAIL": "opsentry@opsight.dev",
-                },
-            )
-            subprocess.run(["git", "push"], check=True, capture_output=True)
-            print(f"Committed and pushed {len(descriptions)} auto-fixes.")
-        else:
-            print("No changes to commit after auto-fixes.")
-    except subprocess.CalledProcessError as e:
-        print(f"Git commit failed: {e.stderr.decode() if e.stderr else str(e)}", file=sys.stderr)
+        if fix_type != "fix_bare_except":
+            continue
+        path = Path(finding.get("file_path", ""))
+        path = path if path.is_absolute() else root / path
+        if _inside(root, path) and fix_bare_except(path, int(finding.get("line_number", 0))):
+            applied.append(f"Fixed {finding.get('rule_name', 'bare except')} in {finding['file_path']}:{finding['line_number']}")
+            changed.append(path)
+    return applied, changed
 
 
-def main():
-    """Entry point for the auto-fix script."""
-    report_path = os.environ.get("REPORT_OUTPUT", "security-report.json")
-    root_dir = os.environ.get("SCAN_ROOT", ".")
-    do_commit = os.environ.get("AUTO_COMMIT", "false").lower() == "true"
-
-    report = load_report(report_path)
-
-    fixable = [f for f in report.get("findings", []) if f.get("auto_fixable")]
-    if not fixable:
-        print("No auto-fixable issues found.")
+def commit_and_push(descriptions: list[str], files: list[Path], head_ref: str) -> None:
+    """Stage only the changed files, commit as github-actions[bot] and push to head_ref."""
+    unique = sorted({str(p) for p in files})
+    if _git("add", "--", *unique).returncode != 0:
+        print("::warning::auto-fix could not stage its changes", file=sys.stderr)
         return
+    if _git("diff", "--cached", "--quiet", "--", *unique).returncode == 0:
+        print("No changes to commit after auto-fixes.")
+        return
+    message = COMMIT_SUBJECT + "\n\n" + "\n".join(f"- {d}" for d in descriptions)
+    identity = ["-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}"]
+    # The pathspec limits the commit to these files, so anything else already staged stays out.
+    commit = _git(*identity, "commit", "-m", message, "--", *unique)
+    if commit.returncode != 0:
+        print(f"::warning::auto-fix commit failed: {commit.stderr.strip()}", file=sys.stderr)
+        return
+    push = _git("push", "origin", f"HEAD:refs/heads/{head_ref}")
+    if push.returncode != 0:
+        print(f"::warning::auto-fix push failed: {push.stderr.strip()}", file=sys.stderr)
+        return
+    print(f"Committed and pushed {len(descriptions)} auto-fixes to {head_ref}.")
 
-    print(f"Found {len(fixable)} auto-fixable issues. Applying fixes...")
-    applied = apply_fixes(report, root_dir)
 
-    if applied:
-        print(f"\nApplied {len(applied)} fixes:")
-        for desc in applied:
-            print(f"  - {desc}")
-
-        if do_commit:
-            git_commit_fixes(applied)
-        else:
-            print("\nAUTO_COMMIT is not enabled. Fixes applied locally but not committed.")
+def main() -> int:
+    """Entry point: check the policy, apply fixes, and commit when allowed."""
+    ctx = build_context()
+    if AUTO_COMMIT:
+        reason = refusal_reason(ctx)
+        if reason is not None:
+            print(f"::warning::auto-fix skipped: {reason}")
+            return 0
+    report = load_json(REPORT_PATH)
+    applied, changed = apply_fixes(report, Path(SCAN_ROOT))
+    if not applied:
+        print("No auto-fixable issues found.")
+        return 0
+    print(f"Applied {len(applied)} fixes:")
+    for desc in applied:
+        print(f"  - {desc}")
+    if AUTO_COMMIT:
+        commit_and_push(applied, changed, ctx.head_ref)
     else:
-        print("No fixes could be applied.")
+        print("AUTO_COMMIT is not enabled. Fixes applied locally but not committed.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

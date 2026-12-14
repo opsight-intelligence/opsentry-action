@@ -13,7 +13,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
   pull-requests: write
 
 jobs:
@@ -34,7 +34,7 @@ That's it. Every PR gets scanned for secrets, SQL injection, dangerous patterns,
 | `config-path` | `''` | Path to a scanner config JSON in the repo being scanned, same shape as [`config/default.json`](config/default.json); empty uses the defaults |
 | `scan-mode` | `changed` | `changed` (PR files only) or `full` (all files) |
 | `fail-on` | `high` | Fail the check when any finding is at or above `critical`, `high`, `medium` or `low`; `none` never fails |
-| `auto-fix` | `true` | Auto-fix safe issues and commit to PR branch |
+| `auto-fix` | `false` | Opt-in: fix bare `except:` clauses and missing `.gitignore` entries and push them to the PR branch (see below) |
 | `post-comment` | `true` | Post results as a PR comment |
 | `llm-provider` | `none` | LLM for docstring generation: `bedrock`, `anthropic`, `openai`, `local`, `none` |
 
@@ -42,7 +42,11 @@ That's it. Every PR gets scanned for secrets, SQL injection, dangerous patterns,
 
 The scanners ship inside this action (`scripts/`), so nothing else is checked out and no token beyond the default
 `GITHUB_TOKEN` is needed. Each selected scan writes a JSON report to the runner's temporary directory, never into
-your repository, so auto-fix commits contain only the fixes. In `changed` mode the action fetches the pull
+your repository, so auto-fix commits contain only the fixes. Hardcoded-secret (SEC-001), connection-string (SEC-006) and client-data (GOV-007)
+findings never include the matched value: reports, PR comments and the job summary show the rule, file and line only.
+**Known limitation:** other rules (for example SQL injection, dangerous calls and XSS) still show the start of the
+source line as their snippet, so a credential written on that same line can appear in the report and PR comment.
+Set `post-comment: false` on repositories where that is a concern; a fix that scrubs every snippet is planned. In `changed` mode the action fetches the pull
 request's base branch and scans only the files that differ from it; outside a pull request, or if the base branch
 cannot be fetched, it scans every file. A last step adds up the reports, writes a summary to the job page, sets the
 outputs and applies `fail-on`. A scanner that crashes without writing its report fails the check as a scan error,
@@ -50,9 +54,34 @@ so a broken run never passes as clean.
 
 ### Permissions
 
-`auto-fix: true` commits to the pull request branch and needs `contents: write`; `post-comment: true` needs
-`pull-requests: write`. Pull requests from forks cannot be pushed to, so auto-fix logs a warning there and the scan
-still runs. Set `auto-fix: 'false'` for a read-only check.
+The default is a read-only check: `contents: read`, plus `pull-requests: write` for `post-comment: true`.
+
+### Auto-fix (opt-in)
+
+With `auto-fix: 'true'` the action fixes two things only: a bare `except:` becomes `except Exception:`, and missing
+credential patterns are appended to `.gitignore`. It stages just the files it changed and pushes one commit as
+`github-actions[bot]`. It refuses to run, with a warning, unless all of these hold:
+
+- the event is `pull_request` (never `push`, `pull_request_target` or a schedule);
+- the pull request branch is in the same repository (fork branches cannot be pushed to);
+- the branch is not the repository's default branch;
+- the checkout is the pull request head branch, not the merge commit.
+
+```yaml
+permissions:
+  contents: write
+  pull-requests: write
+steps:
+  - uses: actions/checkout@v4
+    with:
+      ref: ${{ github.head_ref }}
+  - uses: opsight-intelligence/opsentry-action@v1
+    with:
+      auto-fix: 'true'
+```
+
+Earlier versions also rewrote `eval(` to `ast.literal_eval(` and `os.system(` to `subprocess.run(..., shell=True)`.
+Those changed behaviour and kept shell injection, so they were removed; the scanner still reports both patterns.
 
 ## Outputs
 
