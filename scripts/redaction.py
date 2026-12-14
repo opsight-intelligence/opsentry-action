@@ -25,13 +25,27 @@ PRIVATE_KEY_HEADER: Final[Pattern[str]] = re.compile(r"-----BEGIN[A-Z ]*PRIVATE 
 URL_USERINFO: Final[Pattern[str]] = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]+@")
 URL_QUERY_VALUE: Final[Pattern[str]] = re.compile(r"(?P<key>[?&][\w.\-\[\]]+=)[^&#\s]+")
 SECRET_KEY_WORDS: Final[str] = (
-    r"password|passwd|pwd|pw|secret|token|api[_-]?key|apikey|auth|bearer|credentials?|key"
+    r"password|passwd|passphrase|pass|pwd|pw|secret|token|api[_-]?key|apikey|auth|bearer|credentials?|key"
 )
+# A secret-like key, optionally quoted as in JSON, followed by ':' or '=' (not '==').
+SECRET_KEY: Final[str] = (
+    rf"(?P<key>(?<![A-Za-z0-9])[\w.-]*?(?:{SECRET_KEY_WORDS})s?(?![A-Za-z])[\w-]*[\"'`]?\s*(?::|=(?!=))\s*)"
+)
+# The unquoted value runs to the next separator, so multi-word values are masked whole.
+VALUE_SEPARATOR: Final[str] = r"""[,;&)(\]}\["'`]"""
+VALUE_START: Final[str] = r"""[^\s,;&)(\]}\["'`]"""
+VALUE_BODY: Final[str] = r"""[^,;&)(\]}\["'`]"""
 SECRET_ASSIGNMENT: Final[Pattern[str]] = re.compile(
-    rf"(?P<key>(?<![A-Za-z0-9])[\w.-]*?(?:{SECRET_KEY_WORDS})(?![A-Za-z])[\w-]*\s*(?::|=(?!=))\s*)"
-    r"(?P<value>[^\s,;&)\]}(\[<\"'`]+)",
+    SECRET_KEY + rf"(?P<value>{VALUE_START}{VALUE_BODY}*?)(?=\s*(?:{VALUE_SEPARATOR}|$))",
     re.IGNORECASE,
 )
+SECRET_COLLECTION: Final[Pattern[str]] = re.compile(SECRET_KEY + r"(?P<value>[\[{][^\]}]*[\]}]?)", re.IGNORECASE)
+USERINFO_FLAG: Final[Pattern[str]] = re.compile(
+    r"(?P<key>(?<!\S)(?:-u|--user)(?:\s+|=))(?P<value>[^\s\"'`<]*:[^\s\"'`<]+)"
+)
+IBAN: Final[Pattern[str]] = re.compile(r"\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,3})?)\b")
+# Exactly the markers this module writes; a value that only starts like one is still masked.
+MARKER: Final[Pattern[str]] = re.compile(r"<redacted(?: \d+ chars| token| email| number| private key)?>")
 SECRET_CLI_FLAG: Final[Pattern[str]] = re.compile(
     rf"(?P<key>--?[\w-]*(?:{SECRET_KEY_WORDS})[\w-]*\s+)(?P<value>[^\s\"'`<-][^\s\"'`<]*)", re.IGNORECASE
 )
@@ -61,7 +75,7 @@ def redacted_snippet(match_name: str) -> str:
 def _literal_shape(match: Match[str]) -> str:
     """Replace a quoted literal by a length hint, leaving empty and already masked literals alone."""
     quote, body = match.group("q"), match.group("body")
-    if not body or body.startswith(REDACTED_PREFIX):
+    if not body or MARKER.fullmatch(body):
         return match.group(0)
     return f"{quote}{REDACTED_PREFIX} {len(body)} chars>{quote}"
 
@@ -70,7 +84,8 @@ def _keep_key(match: Match[str]) -> str:
     """Keep the key part of a key/value match and mask the value, unless the value is a call or index."""
     end = match.end()
     following = match.string[end:end + 1]
-    if following in ("(", "[") or match.group("value").startswith(REDACTED_PREFIX):
+    marker = MARKER.match(match.string, match.start("value"))
+    if following in ("(", "[") or (marker is not None and marker.end() >= match.end("value")):
         return match.group(0)
     return f"{match.group('key')}{REDACTED_VALUE}"
 
@@ -108,17 +123,27 @@ def _mask_unquoted(text: str) -> str:
     for pattern in TOKEN_FORMATS:
         text = pattern.sub("<redacted token>", text)
     text = EMAIL.sub("<redacted email>", text)
-    for pattern in (AUTH_SCHEME_VALUE, SHORT_PASSWORD_FLAG, SECRET_CLI_FLAG, SECRET_ASSIGNMENT):
+    text = IBAN.sub("<redacted number>", text)
+    for pattern in (AUTH_SCHEME_VALUE, USERINFO_FLAG, SHORT_PASSWORD_FLAG, SECRET_CLI_FLAG):
         text = pattern.sub(_keep_key, text)
+    text = _mask_secret_keys(text)
     text = HIGH_ENTROPY_CANDIDATE.sub(_mask_high_entropy, text)
     return PHONE_CANDIDATE.sub(_mask_phone, text)
+
+
+def _mask_secret_keys(text: str) -> str:
+    """Mask unquoted values, lists and maps written after a secret-like key."""
+    for pattern in (SECRET_COLLECTION, SECRET_ASSIGNMENT):
+        text = pattern.sub(_keep_key, text)
+    return text
 
 
 def scrub_snippet(text: str) -> str:
     """Return a code snippet with credentials and personal values masked; calling it twice changes nothing."""
     if not text:
         return text
-    return _mask_unquoted(QUOTED_LITERAL.sub(_literal_shape, text))
+    # Keys are matched before literals are shortened, so a quoted JSON key still guards its unquoted value.
+    return _mask_unquoted(QUOTED_LITERAL.sub(_literal_shape, _mask_secret_keys(text)))
 
 
 def line_snippet(line: str) -> str:
