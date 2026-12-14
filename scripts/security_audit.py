@@ -429,7 +429,7 @@ def scan_file(filepath: str) -> list[Finding]:
                         severity=sev,
                         file_path=filepath,
                         line_number=line_num,
-                        code_snippet=stripped[:80] + "...[REDACTED]",
+                        code_snippet=redacted_snippet(name),
                         description="Connection string with embedded credentials found.",
                         remediation="Store connection credentials in environment variables or secrets manager.",
                     ))

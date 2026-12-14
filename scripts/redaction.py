@@ -1,6 +1,6 @@
 """
 Redaction of sensitive values in scanner findings.
-SEC-001 (hardcoded secret) and GOV-007 (possible client data) findings match
+SEC-001 (hardcoded secret), SEC-006 (connection string) and GOV-007 (client data) findings match
 lines whose interesting part is the value itself, so their code snippet is
 replaced by a fixed marker while the rule, file and line are kept.
 Reports, PR comments and job summaries all go through redact_finding.
@@ -8,7 +8,7 @@ Reports, PR comments and job summaries all go through redact_finding.
 
 from typing import Final
 
-REDACTED_RULE_IDS: Final[frozenset[str]] = frozenset({"SEC-001", "GOV-007"})
+REDACTED_RULE_IDS: Final[frozenset[str]] = frozenset({"SEC-001", "SEC-006", "GOV-007"})
 REDACTED_MARKER: Final[str] = "value redacted"
 
 

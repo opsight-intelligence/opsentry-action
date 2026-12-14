@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- SEC-006 connection-string findings no longer show the credential: the snippet is masked like SEC-001,
+  and PR comments re-mask SEC-006 findings from older reports.
+- Auto-fix commits only the files it changed; files someone else already staged stay out of its commit.
 - Hardcoded-secret findings (SEC-001) no longer copy the first 120 characters of the line, secret included, into
   the JSON report and the PR comment. The snippet is a fixed "value redacted" marker; rule, file and line are kept.
   Client-data findings (GOV-007) are masked the same way, and the PR comment masks both even for reports written

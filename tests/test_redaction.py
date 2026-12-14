@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from dataclasses import asdict
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 
@@ -50,6 +51,28 @@ class TestSecretRedaction(unittest.TestCase):
     def test_client_data_is_masked(self) -> None:
         finding = {"rule_id": "GOV-007", "rule_name": "Possible client data: Email", "code_snippet": "a@b.example"}
         self.assertNotIn("a@b.example", redact_finding(finding)["code_snippet"])
+
+    def test_connection_string_password_never_appears(self) -> None:
+        password = "hunt" + "er2pass"
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as handle:
+            handle.write(f'DB = "postgresql://admin:{password}@db.internal:5432/app"\n')
+            path = handle.name
+        try:
+            findings = [f for f in scan_file(path) if f.rule_id == "SEC-006"]
+        finally:
+            os.unlink(path)
+        self.assertTrue(findings)
+        for finding in findings:
+            self.assertNotIn(password, finding.code_snippet)
+            lines: list[str] = []
+            _format_finding(lines, asdict(finding))
+            self.assertNotIn(password, "\n".join(lines))
+
+    def test_old_connection_string_reports_are_masked(self) -> None:
+        password = "hunt" + "er2pass"
+        old = {"rule_id": "SEC-006", "rule_name": "Exposed connection string: PostgreSQL",
+               "code_snippet": f'DB = "postgresql://admin:{password}@db...[REDACTED]'}
+        self.assertNotIn(password, redact_finding(old)["code_snippet"])
 
     def test_other_rules_keep_their_snippet(self) -> None:
         finding = {"rule_id": "SEC-003", "rule_name": "Dangerous pattern: eval()", "code_snippet": "eval(x)"}

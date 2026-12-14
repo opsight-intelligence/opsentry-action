@@ -5,6 +5,7 @@ They also check that a bare except is the only code rewrite and that eval and os
 """
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -117,6 +118,29 @@ class TestApplyFixes(unittest.TestCase):
             lines = (root / ".gitignore").read_text().splitlines()
             self.assertEqual(lines.count(".env"), 1)
             self.assertEqual(lines.count("*.pem"), 1)
+
+
+class TestCommitScope(unittest.TestCase):
+    def test_commit_excludes_files_staged_by_someone_else(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+
+            def run(*args: str) -> subprocess.CompletedProcess:
+                return subprocess.run(["git", *args], cwd=tmp, capture_output=True, text=True, check=True)
+
+            run("init", "-q")
+            run("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base")
+            Path(tmp, "a.py").write_text("x = 1\n")
+            Path(tmp, "b.txt").write_text("staged by someone else\n")
+            run("add", "b.txt")
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                auto_fix.commit_and_push(["Fixed a.py"], [Path("a.py")], "feature/x")
+            finally:
+                os.chdir(cwd)
+            committed = run("show", "--name-only", "--format=", "HEAD").stdout.split()
+            self.assertEqual(committed, ["a.py"])
+            self.assertIn("b.txt", run("diff", "--cached", "--name-only").stdout)
 
 
 if __name__ == "__main__":

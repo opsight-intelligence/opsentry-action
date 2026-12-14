@@ -139,12 +139,13 @@ def commit_and_push(descriptions: list[str], files: list[Path], head_ref: str) -
     if _git("add", "--", *unique).returncode != 0:
         print("::warning::auto-fix could not stage its changes", file=sys.stderr)
         return
-    if _git("diff", "--cached", "--quiet").returncode == 0:
+    if _git("diff", "--cached", "--quiet", "--", *unique).returncode == 0:
         print("No changes to commit after auto-fixes.")
         return
     message = COMMIT_SUBJECT + "\n\n" + "\n".join(f"- {d}" for d in descriptions)
     identity = ["-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}"]
-    commit = _git(*identity, "commit", "-m", message)
+    # The pathspec limits the commit to these files, so anything else already staged stays out.
+    commit = _git(*identity, "commit", "-m", message, "--", *unique)
     if commit.returncode != 0:
         print(f"::warning::auto-fix commit failed: {commit.stderr.strip()}", file=sys.stderr)
         return
