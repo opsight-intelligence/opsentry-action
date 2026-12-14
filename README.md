@@ -42,8 +42,11 @@ That's it. Every PR gets scanned for secrets, SQL injection, dangerous patterns,
 
 The scanners ship inside this action (`scripts/`), so nothing else is checked out and no token beyond the default
 `GITHUB_TOKEN` is needed. Each selected scan writes a JSON report to the runner's temporary directory, never into
-your repository, so auto-fix commits contain only the fixes. Hardcoded-secret (SEC-001) and client-data (GOV-007)
-findings never include the matched value: reports, PR comments and the job summary show the rule, file and line only. In `changed` mode the action fetches the pull
+your repository, so auto-fix commits contain only the fixes. Hardcoded-secret (SEC-001), connection-string (SEC-006) and client-data (GOV-007)
+findings never include the matched value: reports, PR comments and the job summary show the rule, file and line only.
+**Known limitation:** other rules (for example SQL injection, dangerous calls and XSS) still show the start of the
+source line as their snippet, so a credential written on that same line can appear in the report and PR comment.
+Set `post-comment: false` on repositories where that is a concern; a fix that scrubs every snippet is planned. In `changed` mode the action fetches the pull
 request's base branch and scans only the files that differ from it; outside a pull request, or if the base branch
 cannot be fetched, it scans every file. A last step adds up the reports, writes a summary to the job page, sets the
 outputs and applies `fail-on`. A scanner that crashes without writing its report fails the check as a scan error,
