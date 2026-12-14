@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-14
+
 ### Security
 - No finding snippet can carry a credential or personal value any more, for any rule. Every snippet (SQL
   injection, dangerous calls, XSS, Java and C patterns, bare except, unsafe YAML, code health and custom rules)
