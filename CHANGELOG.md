@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Known issues
+
+- Rules other than SEC-001, SEC-006 and GOV-007 still show the start of the source line as their snippet,
+  so a credential on that line can reach the report and PR comment. Documented in the README; a fix is planned.
+
 ### Security
 - SEC-006 connection-string findings no longer show the credential: the snippet is masked like SEC-001,
   and PR comments re-mask SEC-006 findings from older reports.
