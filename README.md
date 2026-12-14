@@ -42,11 +42,19 @@ That's it. Every PR gets scanned for secrets, SQL injection, dangerous patterns,
 
 The scanners ship inside this action (`scripts/`), so nothing else is checked out and no token beyond the default
 `GITHUB_TOKEN` is needed. Each selected scan writes a JSON report to the runner's temporary directory, never into
-your repository, so auto-fix commits contain only the fixes. Hardcoded-secret (SEC-001), connection-string (SEC-006) and client-data (GOV-007)
-findings never include the matched value: reports, PR comments and the job summary show the rule, file and line only.
-**Known limitation:** other rules (for example SQL injection, dangerous calls and XSS) still show the start of the
-source line as their snippet, so a credential written on that same line can appear in the report and PR comment.
-Set `post-comment: false` on repositories where that is a concern; a fix that scrubs every snippet is planned. In `changed` mode the action fetches the pull
+your repository, so auto-fix commits contain only the fixes.
+
+**Snippets never carry credentials or personal data.** Hardcoded-secret (SEC-001), connection-string (SEC-006) and
+client-data (GOV-007) findings show only the rule, file and line. Every other finding, custom rules included, shows
+the source line with its sensitive parts masked (`scripts/redaction.py`): string literals become a length hint such
+as `"<redacted 12 chars>"`; values after secret-like keys (`password`, `pwd`, `pw`, `secret`, `token`, `api_key`,
+`auth`, `key`, `credential`, `Bearer`, `-p<value>` and `--password <value>` flags, URL query parameters and
+`user:password@` in URLs) become `<redacted>`; AWS, GitHub, Slack and JWT tokens, private key headers and long
+random-looking strings become `<redacted token>`; emails and phone or ID numbers are masked too. Identifiers, calls
+and operators stay, so `q = "<redacted 57 chars>" + uid` still shows the injection. The masking runs when a finding
+is created and again before the PR comment is written, so reports from older versions are masked as well.
+
+In `changed` mode the action fetches the pull
 request's base branch and scans only the files that differ from it; outside a pull request, or if the base branch
 cannot be fetched, it scans every file. A last step adds up the reports, writes a summary to the job page, sets the
 outputs and applies `fail-on`. A scanner that crashes without writing its report fails the check as a scan error,

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 from config_loader import get_config, get_value, is_false_positive
+from redaction import line_snippet, redact_finding
 
 _CFG = get_config()
 
@@ -306,7 +307,7 @@ def check_bare_except(filepath: str, lines: list[str]) -> list[Finding]:
                 severity=Severity.MEDIUM,
                 file_path=filepath,
                 line_number=i,
-                code_snippet=line.strip()[:120],
+                code_snippet=line_snippet(line),
                 description="Bare except: catches all exceptions. Use specific exception types.",
                 remediation="Replace with: except SpecificException as e:",
                 auto_fixable=True,
@@ -335,7 +336,7 @@ def check_io_separation(filepath: str, lines: list[str]) -> list[Finding]:
                     severity=Severity.LOW,
                     file_path=filepath,
                     line_number=i,
-                    code_snippet=line.strip()[:120],
+                    code_snippet=line_snippet(line),
                     description=f"File '{filename}' appears to be a pure logic module but imports I/O libraries.",
                     remediation="Move I/O operations to a separate module. Pass data into this module as function arguments.",
                 ))
@@ -449,7 +450,7 @@ def check_java_functions(filepath: str, lines: list[str]) -> list[Finding]:
                     severity=Severity.MEDIUM,
                     file_path=filepath,
                     line_number=i + 1,
-                    code_snippet=line.strip()[:120],
+                    code_snippet=line_snippet(line),
                     description=f"Public method '{name}' has no Javadoc comment.",
                     remediation=f"Add a Javadoc comment above '{name}' describing its purpose.",
                 ))
@@ -519,7 +520,7 @@ def check_c_functions(filepath: str, lines: list[str]) -> list[Finding]:
                     severity=Severity.MEDIUM,
                     file_path=filepath,
                     line_number=i + 1,
-                    code_snippet=line.strip()[:120],
+                    code_snippet=line_snippet(line),
                     description=f"Function '{func_name}' has no preceding comment.",
                     remediation=f"Add a comment above '{func_name}' describing its purpose.",
                 ))
@@ -690,7 +691,7 @@ def run_scan(
             if f.auto_fixable:
                 report.auto_fixable_count += 1
 
-        report.findings.extend([asdict(f) for f in active_findings])
+        report.findings.extend([redact_finding(asdict(f)) for f in active_findings])
 
     report.total_findings = len(report.findings)
     report.blocks_merge = report.high_count > 0
@@ -715,7 +716,7 @@ def run_scan(
                 report.medium_count += 1
             elif sev == Severity.LOW:
                 report.low_count += 1
-        report.findings.extend(result.findings)
+        report.findings.extend(redact_finding(f) for f in result.findings)
         report.total_findings += len(result.findings)
         report.blocks_merge = report.high_count > 0
         report.llm_calls_made += 1 if result.findings or result.input_tokens > 0 else 0
