@@ -17,7 +17,7 @@ from config_loader import (
     get_config, get_value, get_pattern_pairs, get_dangerous_patterns,
     is_rule_enabled, get_rule_severity, get_custom_rules, is_false_positive,
 )
-from redaction import redacted_snippet
+from redaction import line_snippet, redact_finding, redacted_snippet
 
 _CFG = get_config()
 
@@ -330,7 +330,7 @@ def scan_file(filepath: str) -> list[Finding]:
                         severity=sev,
                         file_path=filepath,
                         line_number=line_num,
-                        code_snippet=stripped[:120],
+                        code_snippet=line_snippet(stripped),
                         description=f"{name}. SQL queries built with string interpolation are vulnerable to injection.",
                         remediation="Use parameterized queries: cursor.execute('SELECT ... WHERE id = %s', (value,))",
                     ))
@@ -346,7 +346,7 @@ def scan_file(filepath: str) -> list[Finding]:
                         severity=sev,
                         file_path=filepath,
                         line_number=line_num,
-                        code_snippet=stripped[:120],
+                        code_snippet=line_snippet(stripped),
                         description=desc,
                         remediation=desc.split(". ", 1)[-1] if ". " in desc else desc,
                         auto_fixable=fixable,
@@ -363,7 +363,7 @@ def scan_file(filepath: str) -> list[Finding]:
                         severity=sev,
                         file_path=filepath,
                         line_number=line_num,
-                        code_snippet=stripped[:120],
+                        code_snippet=line_snippet(stripped),
                         description=f"{name}. Unsanitised user input in HTML can execute malicious scripts.",
                         remediation="Use textContent instead of innerHTML, or sanitise with DOMPurify.",
                     ))
@@ -379,7 +379,7 @@ def scan_file(filepath: str) -> list[Finding]:
                         severity=sev,
                         file_path=filepath,
                         line_number=line_num,
-                        code_snippet=stripped[:120],
+                        code_snippet=line_snippet(stripped),
                         description=desc,
                         remediation=desc.split(". ", 1)[-1] if ". " in desc else desc,
                         auto_fixable=fixable,
@@ -397,7 +397,7 @@ def scan_file(filepath: str) -> list[Finding]:
                         severity=sev,
                         file_path=filepath,
                         line_number=line_num,
-                        code_snippet=stripped[:120],
+                        code_snippet=line_snippet(stripped),
                         description=desc,
                         remediation=desc.split(". ", 1)[-1] if ". " in desc else desc,
                         auto_fixable=fixable,
@@ -414,7 +414,7 @@ def scan_file(filepath: str) -> list[Finding]:
                         severity=sev,
                         file_path=filepath,
                         line_number=line_num,
-                        code_snippet=stripped[:120],
+                        code_snippet=line_snippet(stripped),
                         description=f"{name}. Use PreparedStatement with parameterized queries.",
                         remediation="Use PreparedStatement: conn.prepareStatement(\"SELECT ... WHERE id = ?\") and setString()/setInt().",
                     ))
@@ -443,7 +443,7 @@ def scan_file(filepath: str) -> list[Finding]:
                     severity=sev,
                     file_path=filepath,
                     line_number=line_num,
-                    code_snippet=stripped[:120],
+                    code_snippet=line_snippet(stripped),
                     description="Bare except: catches all exceptions including SystemExit and KeyboardInterrupt.",
                     remediation="Catch specific exceptions: except ValueError as e:",
                     auto_fixable=True,
@@ -459,7 +459,7 @@ def scan_file(filepath: str) -> list[Finding]:
                     severity=sev,
                     file_path=filepath,
                     line_number=line_num,
-                    code_snippet=stripped[:120],
+                    code_snippet=line_snippet(stripped),
                     description="yaml.load() without SafeLoader can execute arbitrary Python code.",
                     remediation="Use yaml.safe_load() or yaml.load(data, Loader=yaml.SafeLoader)",
                 ))
@@ -473,7 +473,7 @@ def scan_file(filepath: str) -> list[Finding]:
                     severity=rule.get("severity", "medium"),
                     file_path=filepath,
                     line_number=line_num,
-                    code_snippet=stripped[:120],
+                    code_snippet=line_snippet(stripped),
                     description=rule.get("description", ""),
                     remediation=rule.get("remediation", ""),
                     auto_fixable=rule.get("auto_fixable", False),
@@ -553,7 +553,7 @@ def run_scan(
             report.auto_fixable_count += 1
 
     report.total_findings = len(all_findings)
-    report.findings = [asdict(f) for f in all_findings]
+    report.findings = [redact_finding(asdict(f)) for f in all_findings]
     report.blocks_merge = report.critical_count > 0 or report.high_count > 0
 
     if use_llm:
@@ -577,7 +577,7 @@ def run_scan(
                 report.medium_count += 1
             elif sev == Severity.LOW:
                 report.low_count += 1
-        report.findings.extend(result.findings)
+        report.findings.extend(redact_finding(f) for f in result.findings)
         report.total_findings += len(result.findings)
         report.blocks_merge = report.critical_count > 0 or report.high_count > 0
         report.llm_calls_made = 1 if result.findings or result.input_tokens > 0 else 0
