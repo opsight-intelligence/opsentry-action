@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-14
+
+### Security
+- No finding snippet can carry a credential or personal value any more, for any rule. Every snippet (SQL
+  injection, dangerous calls, XSS, Java and C patterns, bare except, unsafe YAML, code health and custom rules)
+  is scrubbed by `scrub_snippet` in `scripts/redaction.py`: string literals are replaced by a length hint, values
+  of secret-like keys, `-p`/`--password` flags, URL query parameters and URL credentials are masked, and AWS,
+  GitHub, Slack and JWT tokens, private keys, high-entropy strings, emails and phone numbers are removed. This
+  closes the leak where a line matching both SEC-001 and SEC-002 was masked on SEC-001 but shown on SEC-002.
+- Scanners scrub when a finding is created, and the PR comment scrubs every finding again, so reports written by
+  older versions are masked too. Findings returned by LLM enrichment are scrubbed as well.
+
+### Removed
+- The README "Known limitation" note about unmasked snippets; the limitation is fixed.
+
 ## [1.2.0] - 2026-12-14
 
 ### Known issues

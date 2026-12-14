@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 from config_loader import get_config, get_value, get_pattern_pairs
-from redaction import redacted_snippet
+from redaction import line_snippet, redact_finding, redacted_snippet
 
 _CFG = get_config()
 
@@ -469,7 +469,7 @@ def run_scan(root_dir: str = ".", base_branch: str = "main") -> GovernanceReport
             report.auto_fixable_count += 1
 
     report.total_findings = len(all_findings)
-    report.findings = [asdict(f) for f in all_findings]
+    report.findings = [redact_finding(asdict(f)) for f in all_findings]
     report.blocks_merge = report.critical_count > 0 or report.high_count > 0
     report.guardrails_intact = report.guardrails_present and not report.blocks_merge
 
